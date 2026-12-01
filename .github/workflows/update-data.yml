@@ -1,14 +1,23 @@
 name: Update scanner data
 
-# GitHub's own cron is unreliable (scheduled runs can be skipped for hours), so
-# one run stays up and rebuilds data.json every 15 minutes itself: 08:30 to 16:15
-# IST and once at 19:45 IST (after Yahoo fills the day's close), weekdays. Just
-# before the 6-hour job limit it starts the next run, so it never stops.
-# The daily cron below only restarts the chain if it ever breaks.
+# Rebuilds data.json, signals.json and live.json on a plain schedule: every 15 minutes
+# from 08:30 to 16:15 IST, plus once at 19:45 IST after Yahoo has filled the day's close,
+# on weekdays. Each run does one build and exits in a couple of minutes.
+#
+# No run keeps itself alive and no run starts another. GitHub Actions is for building,
+# testing and publishing this project, not for hosting an always-on service, so the
+# previous 6-hour self-restarting loops are gone for good — do not bring them back.
+#
+# The trade-off is honest: GitHub's scheduler is best-effort and a run can be delayed or
+# skipped when the shared runners are busy, so the data is usually 15 minutes old and
+# occasionally 30-45. Per-minute prices are not possible within these limits; they need
+# a host that allows long-running processes (a small VPS, a Cloudflare Worker cron,
+# Railway, Render), with the site reading live.json from there instead.
 
 on:
   schedule:
-    - cron: "41 2 * * 1-5"   # 08:11 IST: restart the chain if it has stopped
+    - cron: "*/15 3-10 * * 1-5"   # 08:30-16:15 IST (IST is UTC+5:30 year round, no DST)
+    - cron: "15 14 * * 1-5"       # 19:45 IST: the settled close
   push:
     branches: [main]
     paths: [".github/workflows/update-data.yml", "scripts/**", "scanner/**"]
@@ -16,94 +25,76 @@ on:
 
 permissions:
   contents: write
-  actions: write
 
+# A late run never stacks on top of a running one; it waits its turn and the build is
+# idempotent, so nothing is lost.
 concurrency:
-  group: update-data-v2
+  group: update-data
   cancel-in-progress: false
 
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 355
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Rebuild data.json every 15 minutes
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          start=$(date +%s)
-          limit=$((5 * 3600 + 35 * 60))
-          while :; do
-            dow=$(TZ=Asia/Kolkata date +%u)
-            hm=$((10#$(TZ=Asia/Kolkata date +%H%M)))
-            if [[ $dow -le 5 ]] && { [[ $hm -ge 830 && $hm -le 1615 ]] || [[ $hm -ge 1945 && $hm -lt 2000 ]]; }; then
-              echo "== $(TZ=Asia/Kolkata date '+%F %H:%M') IST: building"
-              git pull -q --rebase || git rebase --abort || true
-              if python3 scripts/build_data.py; then
-                python3 scripts/build_signals.py || echo "signals build failed, keeping the last signals.json"
-                if git diff --quiet -- data.json signals.json; then
-                  echo "data.json unchanged"
-                else
-                  git add data.json signals.json
-                  git commit -q -m "Update scanner data"
-                  git push -q || { git pull -q --rebase -X theirs && git push -q; } || echo "push failed, next round"
-                fi
-              else
-                echo "build failed, next round"
-                git checkout -- data.json 2>/dev/null || true
-              fi
-            fi
-            now=$(date +%s)
-            if (( now - start > limit )); then
-              echo "Near the 6-hour limit: starting the next run."
-              gh workflow run update-data.yml --ref main
-              exit 0
-            fi
-            # wake 1 minute after the next quarter hour (IST quarters line up with UTC ones)
-            sleep $(( 900 - now % 900 + 60 ))
-          done
 
-  # Every minute in market hours: the latest price of each share -> live.json on the
-  # `live` branch (one commit, force-pushed, so history stays small and Pages does not
-  # rebuild). The site reads it through the GitHub API and updates prices each minute.
-  live:
-    runs-on: ubuntu-latest
-    timeout-minutes: 355
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Write live.json every minute
+      # Prices first and on their own branch: raw.githubusercontent serves them without
+      # waiting for a Pages deploy, so the page's prices update as soon as this finishes.
+      - name: Write live.json to the `live` branch
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           out="$RUNNER_TEMP/live"
-          start=$(date +%s)
-          limit=$((5 * 3600 + 35 * 60))
-          while (( $(date +%s) - start < limit )); do
-            dow=$(TZ=Asia/Kolkata date +%u)
-            hm=$((10#$(TZ=Asia/Kolkata date +%H%M)))
-            if [[ $dow -le 5 && $hm -ge 914 && $hm -le 1535 ]]; then
-              rm -rf "$out" && mkdir -p "$out"
-              if python3 scripts/build_live.py "$out/live.json"; then
-                # B / S signals on Nifty 5-minute candles ride along with the live prices
-                python3 scripts/build_signals.py "$out/signals.json" || echo "signals build failed this minute"
-                (cd "$out" && git init -q -b live \
-                  && git config user.name "github-actions[bot]" \
-                  && git config user.email "41898282+github-actions[bot]@users.noreply.github.com" \
-                  && git add live.json && { [ ! -f signals.json ] || git add signals.json; } \
-                  && git commit -q -m "Live prices" \
-                  && git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" live) \
-                  || echo "push failed, next minute"
-              fi
+          rm -rf "$out" && mkdir -p "$out"
+          if ! python3 scripts/build_live.py "$out/live.json"; then
+            echo "::warning::live prices unavailable this run, keeping the last live.json"
+            exit 0
+          fi
+          python3 scripts/build_signals.py "$out/signals.json" \
+            || echo "::warning::signals build failed, live.json goes up without them"
+          cd "$out"
+          git init -q -b live
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add live.json
+          if [ -f signals.json ]; then git add signals.json; fi
+          git commit -q -m "Live prices"
+          # one commit, force-pushed: the branch keeps no history and Pages does not rebuild
+          git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" live \
+            || echo "::warning::live.json push failed this run"
+
+      - name: Rebuild data.json and signals.json
+        run: |
+          # one retry: a single flaky Yahoo response should not cost a whole 15-minute slot
+          for attempt in 1 2; do
+            if python3 scripts/build_data.py; then
+              built=yes
+              break
             fi
-            now=$(date +%s)
-            sleep $(( 60 - now % 60 + 5 ))
+            echo "::warning::build_data.py failed (attempt $attempt)"
+            git checkout -- data.json 2>/dev/null || true
+            if [ "$attempt" = 1 ]; then sleep 30; fi
           done
+          if [ "${built:-}" != yes ]; then
+            echo "::error::data.json could not be rebuilt; the committed copy is left as it was"
+            exit 1
+          fi
+          python3 scripts/build_signals.py \
+            || echo "::warning::signals build failed, keeping the last signals.json"
+
+      - name: Commit the data
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git diff --quiet -- data.json signals.json; then
+            echo "data.json and signals.json unchanged, nothing to commit"
+            exit 0
+          fi
+          git add data.json signals.json
+          git commit -q -m "Update scanner data"
+          # a run that overlapped another one rebases onto it; its own fresher data wins
+          git push -q || { git pull -q --rebase -X theirs && git push -q; }
