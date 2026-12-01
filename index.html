@@ -743,8 +743,8 @@ function load(first) {
 // Minute prices: the workflow's `live` job writes live.json to the `live` branch every
 // minute in market hours; it is laid over data.json (only prices newer than a share's
 // last daily close count), so prices move without waiting for the 15-minute scan.
-const LIVE_RAW = "https://raw.githubusercontent.com/Bishaltureha/nifty-50-day-trader/live/live.json";
-const LIVE_API = "https://api.github.com/repos/Bishaltureha/nifty-50-day-trader/contents/live.json?ref=live";
+const LIVE_RAW = "https://raw.githubusercontent.com/Bishaltureha/nifty-50-scanner/live/live.json";
+const LIVE_API = "https://api.github.com/repos/Bishaltureha/nifty-50-scanner/contents/live.json?ref=live";
 let LIVE = null;
 function applyLive() {
   if (!DATA || !LIVE) return false;
