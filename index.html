@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="description" content="Nifty 50 scanner: long aur short setups, candle aur chart patterns (Daily, 1 ghanta, 15 min), har 15 minute apne aap update.">
+<meta name="description" content="Nifty 50 scanner: long aur short setups, candle aur chart patterns (Daily, 1 ghanta, 15 min), NIFTY, BANKNIFTY aur SENSEX.">
 <title>Nifty 50 Scanner</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -62,6 +62,7 @@ p { margin: 0 }
 .side button[aria-pressed="true"] span { color: inherit }
 
 /* index strip */
+.idxs { display: grid; gap: 10px }
 .idx { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 14px; align-items: center;
   background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 12px;
   padding: 12px 14px; cursor: pointer; text-align: left; width: 100% }
@@ -188,7 +189,7 @@ footer { font-size: .8rem; color: var(--muted); border-top: 1px solid var(--line
 
   <main id="listView">
     <div style="display:grid;gap:14px">
-      <button class="idx" id="idxStrip" type="button" aria-label="Nifty 50 index ki detail kholo"></button>
+      <div class="idxs" id="idxStrip"></div>
       <div class="controls">
         <div class="chips" id="chips" role="group" aria-label="Chhaanto"></div>
         <div class="row2">
@@ -296,7 +297,12 @@ const el = (tag, attrs = {}, parent) => {
 const fmt = (v, d = 2) => v == null ? "–" : v.toLocaleString("en-IN", { minimumFractionDigits: d, maximumFractionDigits: d });
 const inr = (v, d = 2) => "₹" + fmt(v, d);
 const pct = v => v == null ? "–" : (v >= 0 ? "+" : "") + v.toFixed(2) + "%";
-const short = s => s.replace(".NS", "").replace("^NSEI", "NIFTY");
+const IDX = { "^NSEI": "NIFTY", "^NSEBANK": "BANKNIFTY", "^BSESN": "SENSEX" };
+// NSE and BSE contract sizes; the field stays editable because brokers revise these
+const LOTS = { "^NSEI": 75, "^NSEBANK": 35, "^BSESN": 20 };
+const short = s => IDX[s] || s.replace(".NS", "");
+const isIdxSym = s => s in IDX;
+const indexes = () => DATA.indexes || (DATA.index ? [DATA.index] : []);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const dmon = d => new Date(d.slice(0, 10) + "T00:00:00Z").toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "UTC" });
 const stamp = at => at.length > 10 ? dmon(at) + " " + at.slice(11) : dmon(at);
@@ -362,13 +368,20 @@ function renderSide() {
     : `<b>Short</b> list: jo shares neeche ki taraf kamzor hain. Cash market mein short sirf intraday hota hai (usi din wapas kharidna padta hai); F&amp;O mein futures short ya put. Short mein nuksaan ki koi upper limit nahi hoti, isliye stop-loss zaroori hai. Ye pattern hain, salah nahi.`;
 }
 function renderIndexStrip() {
-  const i = DATA.index, b = document.getElementById("idxStrip");
-  const shown = i.live ? i.live.price : i.last, ch = i.live ? i.live.change_pct : i.change_pct;
-  b.innerHTML = `<div><div class="label">NIFTY 50 INDEX</div><div class="val">${fmt(shown)}</div><div class="${ch >= 0 ? "up" : "down"} mono" style="font-size:.85rem;font-weight:700">${pct(ch)} · ${i.live ? dmon(i.live.time) : dmon(i.last_date)}</div></div>
-    <svg aria-hidden="true"></svg><div style="display:flex;gap:10px;align-items:center;justify-content:flex-end">${strHtml(i)}<div class="tags">${tagsHtml(i, 3)}</div><span class="chev">›</span></div>`;
-  const tail = i.closes.slice(-60);
-  spark(b.querySelector("svg"), !i.live ? tail : i.live.time.slice(0, 10) === i.last_date ? tail.slice(0, -1).concat([i.live.price]) : tail.concat([i.live.price]), 300, 44);
-  b.onclick = () => { location.hash = "NIFTY"; };
+  const box = document.getElementById("idxStrip");
+  box.textContent = "";
+  for (const i of indexes()) {
+    const shown = i.live ? i.live.price : i.last, ch = i.live ? i.live.change_pct : i.change_pct;
+    const b = document.createElement("button");
+    b.className = "idx"; b.type = "button";
+    b.setAttribute("aria-label", i.name + " index ki detail kholo");
+    b.innerHTML = `<div><div class="label">${esc(i.name)}</div><div class="val">${fmt(shown)}</div><div class="${ch >= 0 ? "up" : "down"} mono" style="font-size:.85rem;font-weight:700">${pct(ch)} · ${i.live ? dmon(i.live.time) : dmon(i.last_date)}</div></div>
+      <svg aria-hidden="true"></svg><div style="display:flex;gap:10px;align-items:center;justify-content:flex-end">${strHtml(i)}<div class="tags">${tagsHtml(i, 3)}</div><span class="chev">›</span></div>`;
+    box.appendChild(b);
+    const tail = i.closes.slice(-60);
+    spark(b.querySelector("svg"), !i.live ? tail : i.live.time.slice(0, 10) === i.last_date ? tail.slice(0, -1).concat([i.live.price]) : tail.concat([i.live.price]), 300, 44);
+    b.onclick = () => { location.hash = short(i.sym); };
+  }
 }
 function renderChips() {
   const st = DATA.stocks, c = { all: st.length, any: 0, orb: 0, pat: 0 };
@@ -497,7 +510,7 @@ function bigChart(svg, s, tipEl) {
   svg.onpointerleave();
 }
 function renderDetail(s) {
-  const v = document.getElementById("detailView"), isIdx = s.sym === "^NSEI";
+  const v = document.getElementById("detailView"), isIdx = isIdxSym(s.sym);
   const shown = s.live ? s.live.price : s.last, ch = s.live ? s.live.change_pct : s.change_pct;
   const lv = (s.patterns || {}).levels || {};
   const other = isL() ? s.short_strength : s.strength;
@@ -577,7 +590,7 @@ function planLevels(s) {
 function planHtml(s, isIdx) {
   const L = isL(), unit = isIdx ? "" : "₹";
   return `<div class="panel"><h3>SL / TP plan (${L ? "long" : "short"}${isIdx ? `, option: ${L ? "Call (CE)" : "Put (PE)"}` : ""})</h3>
-    <p class="note">${isIdx ? `SL aur TP Nifty ke level mein likho, jaise "23000 ke ${L ? "neeche" : "upar"} gaya to bahar". Neeche option ka hisaab usi se banta hai.` : "SL aur TP share ke daam mein likho."} Sujhaav par click karo ya khud likho.</p>
+    <p class="note">${isIdx ? `SL aur TP ${short(s.sym)} ke level mein likho, jaise "${fmt(Math.round((s.live ? s.live.price : s.last) / 500) * 500, 0)} ke ${L ? "neeche" : "upar"} gaya to bahar". Neeche option ka hisaab usi se banta hai.` : "SL aur TP share ke daam mein likho."} Sujhaav par click karo ya khud likho.</p>
     <div class="plan-grid">
       <div>
         <div class="f3">
@@ -599,7 +612,7 @@ function planHtml(s, isIdx) {
         <label>Max loss (₹)<input id="om" type="number" step="500" inputmode="decimal"></label>
       </div>
       <div class="res" id="optOut"></div>
-      <p class="note">Premium ka andaaza: Nifty 1 point hile to premium lagbhag delta jitna hilta hai (ATM ke paas ~0.5). Ye time decay (theta), IV aur expiry ke din ki tezi ko nahi ginta, isliye asli premium alag hoga, khaaskar expiry ke din. Lot size 65 (NSE, Jan 2026 se); badla ho to box mein theek karo. Option buyer ka poora premium doob sakta hai.</p></div>`
+      <p class="note">Premium ka andaaza: ${short(s.sym)} 1 point hile to premium lagbhag delta jitna hilta hai (ATM ke paas ~0.5). Ye time decay (theta), IV aur expiry ke din ki tezi ko nahi ginta, isliye asli premium alag hoga, khaaskar expiry ke din. Lot size ${short(s.sym)} ka ${LOTS[s.sym] || "–"} rakha hai; broker ke hisaab se badla ho to box mein theek karo. Option buyer ka poora premium doob sakta hai.</p></div>`
     : `<div class="opt"><h3>Kitne shares?</h3>
       <div class="f5">
         <label>Max loss (₹)<input id="om" type="number" step="50" inputmode="decimal"></label>
@@ -638,7 +651,7 @@ function setupPlan(s, isIdx) {
   const e0 = num("pe"), r0 = Math.abs(e0 - num("ps"));
   $("pt").value = r05(L ? e0 + 2 * r0 : e0 - 2 * r0);
   if (isIdx) {
-    $("od").value = PREF.delta || 0.5; $("ol").value = PREF.lot || 65; $("on").value = PREF.lots || 1; $("om").value = PREF.maxloss || 5000;
+    $("od").value = PREF.delta || 0.5; $("ol").value = PREF["lot_" + s.sym] || LOTS[s.sym] || 75; $("on").value = PREF.lots || 1; $("om").value = PREF.maxloss || 5000;
     if (PREF.premium) $("op").value = PREF.premium;
   } else { $("om").value = PREF.smax || 500; $("oc").value = PREF.acct || 50000; }
 
@@ -666,17 +679,17 @@ function setupPlan(s, isIdx) {
     const risk = Math.abs(e - sl), reward = Math.abs(tp - e), u = isIdx ? " pts" : "";
     out.innerHTML = `<span>Risk: <b>${fmt(risk, isIdx ? 0 : 2)}${u}</b> (${(risk / e * 100).toFixed(2)}%) · Reward: <b>${fmt(reward, isIdx ? 0 : 2)}${u}</b> (${(reward / e * 100).toFixed(2)}%)</span>
       <span>Reward : Risk = <b>${(reward / risk).toFixed(1)} : 1</b>${reward / risk < 1 ? ` <span class="down">· target risk se chhota hai</span>` : ""}</span>
-      <span class="muted">${isIdx ? `Nifty ${fmt(sl, 0)} ke ${L ? "neeche" : "upar"} gaya to bahar; ${fmt(tp, 0)} par fayda lo.` : `${fmt(sl)} ke ${L ? "neeche" : "upar"} gaya to bahar; ${fmt(tp)} par fayda lo.`}</span>`;
+      <span class="muted">${isIdx ? `${short(s.sym)} ${fmt(sl, 0)} ke ${L ? "neeche" : "upar"} gaya to bahar; ${fmt(tp, 0)} par fayda lo.` : `${fmt(sl)} ke ${L ? "neeche" : "upar"} gaya to bahar; ${fmt(tp)} par fayda lo.`}</span>`;
     tpChips();
     if (isIdx) {
       const prem = num("op"), delta = num("od"), lot = num("ol"), lots = Math.max(1, Math.floor(num("on") || 1)), maxl = num("om");
-      PREF.delta = delta; PREF.lot = lot; PREF.lots = lots; PREF.maxloss = maxl; PREF.premium = prem || undefined; savePref();
+      PREF.delta = delta; PREF["lot_" + s.sym] = lot; PREF.lots = lots; PREF.maxloss = maxl; PREF.premium = prem || undefined; savePref();
       if (!(prem > 0 && delta > 0 && lot > 0)) { opt.innerHTML = `<div><span class="muted">Premium daalo (jis strike ka ${L ? "CE" : "PE"} lena hai uska abhi ka daam).</span></div>`; return; }
       const atSl = Math.max(0.05, prem - delta * risk), atTp = prem + delta * reward, qty = lots * lot;
       const loss = (prem - atSl) * qty, gain = (atTp - prem) * qty, perLot = (prem - atSl) * lot;
       const fit = maxl > 0 ? Math.floor(maxl / perLot) : null;
-      opt.innerHTML = `<div class="s"><span>Nifty SL (${fmt(sl, 0)}) par premium ≈</span><b>₹${fmt(atSl)}</b><span>Nuksaan ≈ <b>${inr(loss, 0)}</b> (${lots} lot × ${lot})</span></div>
-        <div class="l"><span>Nifty TP (${fmt(tp, 0)}) par premium ≈</span><b>₹${fmt(atTp)}</b><span>Fayda ≈ <b>${inr(gain, 0)}</b></span></div>
+      opt.innerHTML = `<div class="s"><span>${short(s.sym)} SL (${fmt(sl, 0)}) par premium ≈</span><b>₹${fmt(atSl)}</b><span>Nuksaan ≈ <b>${inr(loss, 0)}</b> (${lots} lot × ${lot})</span></div>
+        <div class="l"><span>${short(s.sym)} TP (${fmt(tp, 0)}) par premium ≈</span><b>₹${fmt(atTp)}</b><span>Fayda ≈ <b>${inr(gain, 0)}</b></span></div>
         <div><span>Lagega (premium × qty)</span><b>${inr(prem * qty, 0)}</b><span>${qty} qty</span></div>
         <div><span>Max loss ${maxl > 0 ? inr(maxl, 0) : "–"} ke andar</span><b>${fit == null ? "–" : fit + " lot"}</b><span>${fit === 0 ? `<span class="down">1 lot ka risk bhi zyada hai (${inr(perLot, 0)})</span>` : `1 lot ka risk ≈ ${inr(perLot, 0)}`}</span></div>`;
     } else {
@@ -698,7 +711,7 @@ function setupPlan(s, isIdx) {
 function route() {
   if (!DATA) return;
   const h = decodeURIComponent(location.hash.slice(1)).toUpperCase();
-  const s = h === "NIFTY" ? DATA.index : DATA.stocks.find(x => short(x.sym) === h);
+  const s = indexes().find(x => short(x.sym) === h) || DATA.stocks.find(x => short(x.sym) === h);
   document.getElementById("listView").hidden = !!s;
   document.getElementById("detailView").hidden = !s;
   if (s) { renderDetail(s); window.scrollTo(0, 0); document.title = short(s.sym) + " · Nifty 50 Scanner"; }
@@ -749,7 +762,7 @@ let LIVE = null;
 function applyLive() {
   if (!DATA || !LIVE) return false;
   let moved = false;
-  for (const s of [DATA.index, ...DATA.stocks]) {
+  for (const s of [...indexes(), ...DATA.stocks]) {
     const lp = s && LIVE.prices[s.sym];
     const base = s.live ? s.live.time : s.provisional ? s.last_date + " " + s.provisional : s.last_date;
     if (!lp || lp.time <= base) continue;

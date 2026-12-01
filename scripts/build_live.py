@@ -21,7 +21,7 @@ _spec.loader.exec_module(scan)
 
 
 def symbols():
-    out = ["^NSEI"]
+    out = ["^NSEI", "^NSEBANK", "^BSESN"]
     with open(os.path.join(ROOT, "scanner", "nifty50.txt"), encoding="utf-8") as fh:
         for line in fh:
             line = line.strip()

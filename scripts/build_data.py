@@ -21,7 +21,12 @@ _spec = importlib.util.spec_from_file_location("scan", os.path.join(ROOT, "scann
 scan = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(scan)
 
-INDEX = ("^NSEI", "NIFTY 50")
+# The indices the page shows, NIFTY first: it stays in data.json's "index" key on its
+# own as well, so an older cached page keeps working.
+INDEXES = [("^NSEI", "NIFTY 50"), ("^NSEBANK", "NIFTY BANK"), ("^BSESN", "SENSEX")]
+INDEX = INDEXES[0]
+IDX_SYMS = [s for s, _ in INDEXES]
+IDX_NAMES = dict(INDEXES)
 KEEP = 90         # daily closes per symbol on the page
 OR_MINUTES = 15   # opening range 9:15-9:30
 EMA_FAST, EMA_SLOW = 8, 34   # the trader's own EMAs
@@ -652,7 +657,7 @@ def charts(syms, rng, interval):
 def main():
     now = scan.parse_now(None)
     nm = names()
-    syms = [INDEX[0]] + list(nm)
+    syms = IDX_SYMS + list(nm)
     data, failed = charts(syms, "6mo", "1d")
     m15, _ = charts(syms, "1mo", "15m")
     try:
@@ -662,11 +667,12 @@ def main():
         ups, downs, orb_as_of = {}, {}, "unavailable"
     out = {"generated_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
            "generated_ist": scan.to_eastern(now).strftime("%Y-%m-%d %H:%M"),
-           "orb_as_of": orb_as_of, "index": None, "stocks": [], "failed": sorted(failed)}
+           "orb_as_of": orb_as_of, "index": None, "indexes": [], "stocks": [],
+           "failed": sorted(failed)}
     for sym in syms:
         if sym not in data:
             continue
-        it = item(sym, INDEX[1] if sym == INDEX[0] else nm[sym], data[sym], now)
+        it = item(sym, IDX_NAMES.get(sym) or nm[sym], data[sym], now)
         if it is None:
             out["failed"].append(sym)
             continue
@@ -674,8 +680,10 @@ def main():
         it["patterns"] = patterns_for(data[sym], m15.get(sym), now)
         it["strength"], it["strength_parts"] = long_strength(it)
         it["short_strength"], it["short_parts"] = short_strength(it)
-        if sym == INDEX[0]:
-            out["index"] = it
+        if sym in IDX_NAMES:
+            out["indexes"].append(it)
+            if sym == INDEX[0]:
+                out["index"] = it
         else:
             out["stocks"].append(it)
     if out["index"] is None or len(out["stocks"]) < 40:
@@ -686,10 +694,10 @@ def main():
         json.dump(out, fh, ensure_ascii=False, separators=(",", ":"))
     nl = len([s for s in out["stocks"] if s["setups"] or s["orb"]])
     ns = len([s for s in out["stocks"] if s["short_setups"] or s["orb_short"]])
-    print("data.json: index + %d stocks, closes through %s, %d long and %d short with a setup, "
+    print("data.json: %s + %d stocks, closes through %s, %d long and %d short with a setup, "
           "orb %s: %d up / %d down, failed: %s"
-          % (len(out["stocks"]), out["as_of"], nl, ns, orb_as_of, len(ups), len(downs),
-             ", ".join(out["failed"]) or "none"))
+          % (" / ".join(i["name"] for i in out["indexes"]), len(out["stocks"]), out["as_of"],
+             nl, ns, orb_as_of, len(ups), len(downs), ", ".join(out["failed"]) or "none"))
 
 
 if __name__ == "__main__":
